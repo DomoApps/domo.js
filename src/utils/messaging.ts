@@ -11,6 +11,16 @@ function postToParent(event: string, payload: object): void {
 }
 
 /**
+ * Resolves the native bridge global without throwing when it was never defined.
+ * `typeof` is used rather than `globalThis[name]` because it also finds globals
+ * a host declares with let/const, which are not properties of globalThis.
+ */
+function nativeBridge(name: BridgeName): PostTarget {
+  if (name === 'domofilter') return typeof domofilter === 'undefined' ? undefined : domofilter;
+  return typeof domovariable === 'undefined' ? undefined : domovariable;
+}
+
+/**
  * Posts through a mobile bridge if it exists. Returns false when the bridge is
  * missing or throws, so the caller can fall through to the next transport.
  */
@@ -35,8 +45,8 @@ function tryPost(event: string, via: string, target: PostTarget, message: unknow
  *
  * On desktop, always uses window.parent.postMessage directly.
  *
- * The bridge globals are read through `globalThis` because mobile browsers and
- * some native hosts never define them; a bare reference would throw a
+ * Mobile browsers and some native hosts never define the bridge globals, so they
+ * are resolved with a `typeof` guard; a bare reference would throw a
  * ReferenceError before any fallback runs (DOMO-509635).
  */
 export function sendToParent(
@@ -51,7 +61,7 @@ export function sendToParent(
     return;
   }
 
-  if (tryPost(event, bridgeName, globalThis[bridgeName], nativeBridgePayload)) return;
+  if (tryPost(event, bridgeName, nativeBridge(bridgeName), nativeBridgePayload)) return;
   if (isIOS() && tryPost(event, 'webkit', window.webkit?.messageHandlers?.[bridgeName], webkitPayload)) return;
 
   postToParent(event, desktopPayload);
