@@ -3,6 +3,40 @@ import { domoDebug } from "./debug";
 
 type BridgeName = 'domofilter' | 'domovariable';
 
+type PostTarget = { postMessage?: (message: any) => void } | undefined;
+
+function postToParent(event: string, payload: object): void {
+  domoDebug.log('messages', 'sent:postMessage', event, payload);
+  window.parent.postMessage(JSON.stringify(payload), '*');
+}
+
+/**
+ * Resolves the native bridge global without throwing when it was never defined.
+ * `typeof` is used rather than `globalThis[name]` because it also finds globals
+ * a host declares with let/const, which are not properties of globalThis.
+ */
+function nativeBridge(name: BridgeName): PostTarget {
+  if (name === 'domofilter') return typeof domofilter === 'undefined' ? undefined : domofilter;
+  return typeof domovariable === 'undefined' ? undefined : domovariable;
+}
+
+/**
+ * Posts through a mobile bridge if it exists. Returns false when the bridge is
+ * missing or throws, so the caller can fall through to the next transport.
+ */
+function tryPost(event: string, via: string, target: PostTarget, message: unknown): boolean {
+  if (typeof target?.postMessage !== 'function') return false;
+
+  try {
+    domoDebug.log('messages', 'sent:mobile', event, { via, payload: message });
+    target.postMessage(message);
+    return true;
+  } catch (error) {
+    console.error(`Failed to post message using ${via}:`, error);
+    return false;
+  }
+}
+
 /**
  * Sends a message to the parent window, with mobile bridge fallback cascade:
  *   1. Native bridge (domofilter/domovariable global)
@@ -10,6 +44,10 @@ type BridgeName = 'domofilter' | 'domovariable';
  *   3. window.parent.postMessage (fallback)
  *
  * On desktop, always uses window.parent.postMessage directly.
+ *
+ * Mobile browsers and some native hosts never define the bridge globals, so they
+ * are resolved with a `typeof` guard; a bare reference would throw a
+ * ReferenceError before any fallback runs (DOMO-509635).
  */
 export function sendToParent(
   event: string,
@@ -19,31 +57,12 @@ export function sendToParent(
   webkitPayload?: any
 ): void {
   if (!isMobile() || !bridgeName) {
-    domoDebug.log('messages', 'sent:postMessage', event, desktopPayload);
-    window.parent.postMessage(JSON.stringify(desktopPayload), '*');
+    postToParent(event, desktopPayload);
     return;
   }
 
-  const ios = isIOS();
-  const bridge = bridgeName === 'domofilter' ? domofilter : domovariable;
+  if (tryPost(event, bridgeName, nativeBridge(bridgeName), nativeBridgePayload)) return;
+  if (isIOS() && tryPost(event, 'webkit', window.webkit?.messageHandlers?.[bridgeName], webkitPayload)) return;
 
-  try {
-    domoDebug.log('messages', 'sent:mobile', event, { via: bridgeName, payload: nativeBridgePayload });
-    bridge!.postMessage(nativeBridgePayload!);
-  } catch (error) {
-    console.error(`Failed to post message using ${bridgeName}:`, error);
-    try {
-      if (ios) {
-        domoDebug.log('messages', 'sent:mobile', event, { via: 'webkit', payload: webkitPayload });
-        window.webkit?.messageHandlers?.[bridgeName]?.postMessage?.(webkitPayload);
-      } else {
-        domoDebug.log('messages', 'sent:postMessage', event, desktopPayload);
-        window.parent.postMessage(JSON.stringify(desktopPayload), '*');
-      }
-    } catch (fallbackError) {
-      console.error("Failed to post message using webkit:", fallbackError);
-      domoDebug.log('messages', 'sent:postMessage', event, desktopPayload);
-      window.parent.postMessage(JSON.stringify(desktopPayload), '*');
-    }
-  }
+  postToParent(event, desktopPayload);
 }

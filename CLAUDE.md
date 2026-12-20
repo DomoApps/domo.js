@@ -2,7 +2,7 @@
 
 JavaScript SDK (published as `ryuu.js` on npm) for building custom apps inside the Domo platform. Apps run in iframes; this library handles authenticated HTTP requests, messaging with the parent window, mobile WebView bridges, and provides high-level helpers for Data API, AppDB, Code Engine, Workflows, and AI services.
 
-- **Version:** 6.0.0-alpha.0
+- **Version:** 6.0.12-alpha.0 (master's `package.json`; only X.Y.Z is read by Release, as a minimum)
 - **Zero runtime dependencies**
 - **Build:** Webpack 5 → UMD bundle at `dist/domo.js` (~28KB), exposed as global `Domo`
 - **Tests:** Jest (`npm test`) — `sdk` project (jsdom, `src/`), `ci` project (node, `scripts/ci/`) and `demo` project (node, `demo/`)
@@ -120,7 +120,7 @@ src/
 - **Namespace services** (`data`, `appdb`, `ai`, `workflow`) are plain objects with functions that call through `transport.ts` — a mutable registry of `get`/`post`/`put`/`delete`. `Domo.extend()` updates both the Domo class properties and the transport, so overrides propagate to all services.
 - **MessageChannel (receive-only)** — SDK creates a `MessageChannel`, transfers `port2` to the parent via `window.parent.postMessage` during subscribe. Parent sends events (filtersUpdated, variablesUpdated, ack, etc.) through `port2`; SDK listens on `port1`. **Outbound SDK messages** (requestFiltersUpdate, requestVariablesUpdate, navigate, etc.) always use `window.parent.postMessage` — this is intentional: the parent can verify `event.origin` on postMessage, whereas MessagePort events carry no origin. Legacy `window.postMessage` listener for v4.7.0 compat.
 - **MutationObserver** — single observer on `document.documentElement` with `subtree: true`, catches all DOM additions at any depth. Injects auth token (`ryuu_sid`) into relative `href`/`src` attributes. Token fetched once per batch, early bail if no token. Setup in `init.ts`.
-- **Mobile bridge:** tries global `domofilter`/`domovariable` objects first, falls back to `webkit.messageHandlers` (iOS) or `window.parent.postMessage`.
+- **Mobile bridge:** tries global `domofilter`/`domovariable` objects first (resolved with a `typeof` guard, since mobile browsers and some native hosts never define them), then `webkit.messageHandlers` (iOS), then `window.parent.postMessage` whenever a bridge is missing or throws (DOMO-509635).
 - **`domo.env`** — synchronously populated from query params, then enriched in the background from `GET /domo/environment/v1`.
 - **Structured error hierarchy** — `DomoHttpError` > `DomoAuthError` for HTTP; `DomoConnectionError` for network; `DomoValidationError` for input validation and schema failures.
 - **Request interceptors** — onion-model middleware chain via `Domo.intercept()`. Wraps the fetch call in `domoHttp`.
